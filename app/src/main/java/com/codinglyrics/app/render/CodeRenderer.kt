@@ -532,8 +532,9 @@ class CodeRenderer {
             val y1 = y + quadHeight / 2f
             val u0 = uv[0]
             val u1 = uv[2]
-            val vTop = 1f - uv[1]
-            val vBottom = 1f - uv[3]
+            // GLUtils.texImage2D places the bitmap's first (top) row at v = 0.
+            val vTop = uv[1]
+            val vBottom = uv[3]
             val r = ((color shr 16) and 0xFF) / 255f
             val g = ((color shr 8) and 0xFF) / 255f
             val b = (color and 0xFF) / 255f
