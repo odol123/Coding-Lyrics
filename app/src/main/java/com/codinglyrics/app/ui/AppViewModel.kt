@@ -5,9 +5,16 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.codinglyrics.app.audio.AudioAnalysis
+import com.codinglyrics.app.audio.AudioAnalyzer
 import com.codinglyrics.app.audio.AudioPlayer
+import com.codinglyrics.app.audio.TimeRange
+import com.codinglyrics.app.audio.TrimPlan
+import com.codinglyrics.app.audio.TrimPlanner
 import com.codinglyrics.app.data.ProjectStore
 import com.codinglyrics.app.export.VideoExporter
+import com.codinglyrics.app.lyrics.AutoSync
+import com.codinglyrics.app.lyrics.LyricsTokenizer
 import com.codinglyrics.app.lyrics.TimingResolver
 import com.codinglyrics.app.model.LyricLine
 import com.codinglyrics.app.model.SongProject
@@ -39,6 +46,14 @@ data class UiState(
     val exportProgress: Float = 0f,
     val exportedName: String? = null,
     val exportedWithoutAudio: Boolean = false,
+    val isAnalyzing: Boolean = false,
+    val analysisStatus: String? = null,
+    val analysisSummary: String? = null,
+    val analysis: AudioAnalysis? = null,
+    val trimIntroOutro: Boolean = true,
+    val removeLongGaps: Boolean = false,
+    val trimPlan: TrimPlan? = null,
+    val syncOffsetMs: Long = 0L,
     val error: String? = null
 ) {
     val durationMs: Long get() = project.audioDurationMs
@@ -46,6 +61,12 @@ data class UiState(
     val syncedCount: Int get() = project.lyrics.count { it.startMs >= 0 }
     val canPreview: Boolean get() = project.hasLyrics && project.hasMedia
     val canExport: Boolean get() = project.hasLyrics
+    val canAutoSync: Boolean get() = project.hasLyrics && project.hasMedia && !isAnalyzing
+    val trimSummary: String? get() = trimPlan?.let { plan ->
+        val cut = (plan.originalDurationMs - plan.trimmedDurationMs).coerceAtLeast(0L)
+        "Export ${LyricsTokenizer.formatTime(plan.trimmedDurationMs)} " +
+            "(${LyricsTokenizer.formatTime(cut)} cut)"
+    }
 }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -54,6 +75,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
     private var ticker: Job? = null
+    private var analysisJob: Job? = null
 
     init {
         player.onCompletion = {
@@ -79,6 +101,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             refreshDerived(persist = false)
+            rebuildTrimPlan()
         }
         startTicker()
     }
@@ -122,6 +145,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setMedia(uri: Uri) {
         val app = getApplication<Application>()
         val name = queryDisplayName(uri)
+        analysisJob?.cancel()
         player.pause()
         if (!player.load(app, uri)) {
             showError("Could not open that audio/video file.")
@@ -135,7 +159,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 audioDurationMs = duration
             )
         )
-        _state.update { it.copy(positionMs = 0L) }
+        _state.update {
+            it.copy(
+                positionMs = 0L,
+                isAnalyzing = false,
+                analysisStatus = null,
+                analysisSummary = null,
+                analysis = null,
+                trimPlan = null,
+                syncOffsetMs = 0L
+            )
+        }
     }
 
     private fun queryDisplayName(uri: Uri): String? = runCatching {
@@ -217,12 +251,114 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun autoSync() {
         val current = _state.value
-        if (current.project.lyrics.isEmpty()) return
-        val duration = if (current.durationMs > 0) current.durationMs else 90_000L
-        val resolved = TimingResolver.resolve(current.project.lyrics, duration)
-        val lyrics = current.project.lyrics.mapIndexed { index, line ->
-            if (line.startMs < 0) line.copy(startMs = resolved[index]) else line
+        if (current.isAnalyzing) return
+        if (!current.project.hasMedia) {
+            showError("Pick an audio or video file first.")
+            return
         }
+        if (current.project.lyrics.isEmpty()) {
+            showError("Add some lyrics first.")
+            return
+        }
+        val uri = current.project.mediaUri?.let(Uri::parse) ?: return
+        val app = getApplication<Application>()
+        analysisJob?.cancel()
+        pause()
+        analysisJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isAnalyzing = true,
+                    analysisStatus = "Analyzing audio…",
+                    analysisSummary = null,
+                    error = null
+                )
+            }
+            try {
+                val analysis = withContext(Dispatchers.Default) {
+                    AudioAnalyzer.analyze(app, uri) { progress ->
+                        _state.update {
+                            it.copy(
+                                analysisStatus =
+                                    "Analyzing audio… ${(progress * 100).toInt()}%"
+                            )
+                        }
+                    }
+                }
+                val latest = _state.value
+                if (latest.project.mediaUri != uri.toString()) return@launch
+                val starts = AutoSync.resolve(
+                    latest.project.lyrics,
+                    analysis,
+                    latest.syncOffsetMs
+                )
+                val lyrics = latest.project.lyrics.mapIndexed { index, line ->
+                    line.copy(startMs = starts.getOrElse(index) { line.startMs })
+                }
+                _state.update {
+                    it.copy(
+                        analysis = analysis,
+                        isAnalyzing = false,
+                        analysisStatus = null
+                    )
+                }
+                updateProject(latest.project.copy(lyrics = lyrics))
+                val plan = _state.value.trimPlan
+                val trimText = plan?.let {
+                    val cut = (it.originalDurationMs - it.trimmedDurationMs)
+                        .coerceAtLeast(0L)
+                    " Export ${LyricsTokenizer.formatTime(it.trimmedDurationMs)} " +
+                        "(${LyricsTokenizer.formatTime(cut)} cut)."
+                } ?: ""
+                _state.update {
+                    it.copy(
+                        analysisSummary = "Auto-synced ${lyrics.size} lines from " +
+                            "${analysis.onsets.size} audio onsets.$trimText"
+                    )
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                val latest = _state.value
+                val fallback = TimingResolver.resolve(latest.project.lyrics, latest.durationMs)
+                val lyrics = latest.project.lyrics.mapIndexed { index, line ->
+                    line.copy(startMs = fallback.getOrElse(index) { line.startMs })
+                }
+                updateProject(latest.project.copy(lyrics = lyrics))
+                _state.update {
+                    it.copy(
+                        isAnalyzing = false,
+                        analysisStatus = null,
+                        analysis = null,
+                        trimPlan = null,
+                        error = "Audio analysis failed; timestamps were spread evenly. " +
+                            (t.message ?: "")
+                    )
+                }
+            }
+        }
+    }
+
+    fun setTrimIntroOutro(enabled: Boolean) {
+        _state.update { it.copy(trimIntroOutro = enabled) }
+        rebuildTrimPlan()
+    }
+
+    fun setRemoveLongGaps(enabled: Boolean) {
+        _state.update { it.copy(removeLongGaps = enabled) }
+        rebuildTrimPlan()
+    }
+
+    fun setSyncOffset(ms: Long) {
+        val current = _state.value
+        val delta = ms - current.syncOffsetMs
+        if (delta == 0L) return
+        val lyrics = current.project.lyrics.map { line ->
+            if (line.startMs >= 0L) {
+                line.copy(startMs = (line.startMs + delta).coerceAtLeast(0L))
+            } else {
+                line
+            }
+        }
+        _state.update { it.copy(syncOffsetMs = ms) }
         updateProject(current.project.copy(lyrics = lyrics))
     }
 
@@ -276,7 +412,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 val result = withContext(Dispatchers.Default) {
-                    VideoExporter(getApplication()).export(project, layout) { progress ->
+                    VideoExporter(getApplication()).export(
+                        project,
+                        layout,
+                        current.trimPlan
+                    ) { progress ->
                         _state.update { it.copy(exportProgress = progress) }
                     }
                 }
@@ -316,6 +456,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateProject(project: SongProject) {
         _state.update { it.copy(project = project) }
         refreshDerived(persist = true)
+        rebuildTrimPlan()
+    }
+
+    private fun rebuildTrimPlan() {
+        val current = _state.value
+        if (current.project.lyrics.isEmpty()) {
+            _state.update { it.copy(trimPlan = null) }
+            return
+        }
+        val starts = current.resolvedStarts.ifEmpty {
+            TimingResolver.resolve(current.project.lyrics, current.durationMs)
+        }
+        val firstStart = starts.filter { it >= 0L }.minOrNull() ?: -1L
+        val layout = CodeLayoutBuilder.build(current.project, starts)
+        val videoEnd = (layout.endMs + 2_600L).coerceIn(2_000L, 10 * 60_000L)
+        val analysis = current.analysis
+        val plan = if (analysis != null) {
+            TrimPlanner.build(
+                analysis = analysis,
+                firstLyricStartMs = firstStart,
+                videoEndMs = videoEnd,
+                trimIntroOutro = current.trimIntroOutro,
+                removeLongGaps = current.removeLongGaps
+            )
+        } else if (current.trimIntroOutro && firstStart >= 0L) {
+            val start = (firstStart - 500L).coerceIn(0L, videoEnd)
+            if (start > 0L) {
+                TrimPlan(listOf(TimeRange(start, videoEnd)), videoEnd)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        _state.update { it.copy(trimPlan = plan) }
     }
 
     private fun refreshDerived(persist: Boolean) {
@@ -334,6 +509,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         ticker?.cancel()
+        analysisJob?.cancel()
         player.release()
         super.onCleared()
     }

@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.codinglyrics.app.audio.TrimPlan
 import com.codinglyrics.app.model.SongProject
 import com.codinglyrics.app.render.CodeLayout
 import com.codinglyrics.app.render.CodeRenderer
@@ -46,9 +47,14 @@ class VideoExporter(private val context: Context) {
     suspend fun export(
         project: SongProject,
         layout: CodeLayout,
+        trimPlan: TrimPlan? = null,
         onProgress: (Float) -> Unit
     ): Result {
-        val durationMs = computeDuration(layout)
+        val originalDurationMs = computeDuration(layout)
+        val plan = (trimPlan ?: TrimPlan.full(originalDurationMs))
+            .clipTo(originalDurationMs)
+            .let { if (it.keepRanges.isEmpty()) TrimPlan.full(originalDurationMs) else it }
+        val durationMs = plan.trimmedDurationMs.coerceIn(1_000L, 10 * 60_000L)
         val temp = File(context.cacheDir, "coding_lyrics_${System.currentTimeMillis()}.mp4")
         val mediaUri = project.mediaUri?.let { Uri.parse(it) }
 
@@ -61,7 +67,7 @@ class VideoExporter(private val context: Context) {
         try {
             onProgress(0.02f)
             val audio = if (mediaUri != null) {
-                encodeAudio(mediaUri, durationMs) { fraction ->
+                encodeAudio(mediaUri, plan, durationMs) { fraction ->
                     onProgress(0.02f + fraction * 0.13f)
                 }
             } else {
@@ -192,10 +198,11 @@ class VideoExporter(private val context: Context) {
                 .coerceAtLeast(1)
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
-                val timeMs = frame * 1000L / FRAME_RATE
-                renderer.setTime(timeMs)
+                val trimmedMs = frame * 1000L / FRAME_RATE
+                val originalMs = plan.toOriginal(trimmedMs)
+                renderer.setTime(originalMs)
                 renderer.drawFrame()
-                eglEnv.setPresentationTime(timeMs * 1_000_000L)
+                eglEnv.setPresentationTime(trimmedMs * 1_000_000L)
                 if (!eglEnv.swapBuffers()) {
                     throw IOException("EGL swapBuffers failed")
                 }
@@ -240,7 +247,8 @@ class VideoExporter(private val context: Context) {
 
     private suspend fun encodeAudio(
         uri: Uri,
-        durationMs: Long,
+        plan: TrimPlan,
+        outputDurationMs: Long,
         onProgress: (Float) -> Unit
     ): EncodedAudio? {
         val extractor = MediaExtractor()
@@ -310,7 +318,12 @@ class VideoExporter(private val context: Context) {
             var encoderEosQueued = false
             var idle = 0
             var lastProgress = -1f
-            val maxPtsUs = durationMs * 1000L
+            var lastPcmPtsUs = -1L
+            val maxOriginalPtsUs = plan.keepRanges.lastOrNull()?.endMs?.times(1000L) ?: 0L
+            val outputPtsUs = outputDurationMs * 1000L
+            if (maxOriginalPtsUs <= 0L) return null
+            val bytesPerSecond = sampleRate.toLong() * channels * 2L
+            val bytesPerFrame = (channels * 2).coerceAtLeast(2)
 
             while (!encoderOutputDone) {
                 currentCoroutineContext().ensureActive()
@@ -330,7 +343,7 @@ class VideoExporter(private val context: Context) {
                         } else {
                             val size = extractor.readSampleData(buffer, 0)
                             val sampleTime = extractor.sampleTime
-                            if (size < 0 || sampleTime < 0 || sampleTime > maxPtsUs) {
+                            if (size < 0 || sampleTime < 0 || sampleTime > maxOriginalPtsUs) {
                                 dec.queueInputBuffer(
                                     inputIndex, 0, 0, 0,
                                     MediaCodec.BUFFER_FLAG_END_OF_STREAM
@@ -356,24 +369,30 @@ class VideoExporter(private val context: Context) {
                         }
                     } else if (outputIndex >= 0) {
                         worked = true
-                        if (info.size > 0 && info.presentationTimeUs <= maxPtsUs) {
+                        if (info.size > 0 && info.presentationTimeUs <= maxOriginalPtsUs) {
                             val buffer = dec.getOutputBuffer(outputIndex)
                             if (buffer != null) {
                                 val pcm = toPcm16(buffer, info.offset, info.size, pcmEncoding)
-                                applyFade(pcm, info.presentationTimeUs, maxPtsUs)
-                                val bytesPerSecond = sampleRate.toLong() * channels * 2L
-                                var offset = 0
-                                while (offset < pcm.size) {
-                                    val end = minOf(pcm.size, offset + MAX_PCM_CHUNK_BYTES)
-                                    val chunkPts = info.presentationTimeUs +
-                                        offset * 1_000_000L / bytesPerSecond
-                                    pcmQueue.addLast(
-                                        PcmChunk(pcm.copyOfRange(offset, end), chunkPts)
-                                    )
-                                    offset = end
+                                val chunks = splitPcmByPlan(
+                                    pcm,
+                                    info.presentationTimeUs,
+                                    bytesPerSecond,
+                                    bytesPerFrame,
+                                    plan
+                                )
+                                for (chunk in chunks) {
+                                    val pts = if (chunk.ptsUs <= lastPcmPtsUs) {
+                                        lastPcmPtsUs + 1L
+                                    } else {
+                                        chunk.ptsUs
+                                    }
+                                    lastPcmPtsUs = pts
+                                    applyFade(chunk.data, pts, outputPtsUs)
+                                    pcmQueue.addLast(PcmChunk(chunk.data, pts))
                                 }
-                                val progress = (info.presentationTimeUs.toFloat() / maxPtsUs)
-                                    .coerceIn(0f, 1f)
+                                val progress =
+                                    (info.presentationTimeUs.toFloat() / maxOriginalPtsUs)
+                                        .coerceIn(0f, 1f)
                                 if (progress - lastProgress >= 0.02f) {
                                     lastProgress = progress
                                     onProgress(progress)
@@ -408,7 +427,7 @@ class VideoExporter(private val context: Context) {
                     val inputIndex = enc.dequeueInputBuffer(0L)
                     if (inputIndex >= 0) {
                         enc.queueInputBuffer(
-                            inputIndex, 0, 0, maxPtsUs,
+                            inputIndex, 0, 0, outputPtsUs,
                             MediaCodec.BUFFER_FLAG_END_OF_STREAM
                         )
                         encoderEosQueued = true
@@ -512,6 +531,51 @@ class VideoExporter(private val context: Context) {
                 out
             }
         }
+    }
+
+    private fun splitPcmByPlan(
+        pcm: ByteArray,
+        originalPtsUs: Long,
+        bytesPerSecond: Long,
+        bytesPerFrame: Int,
+        plan: TrimPlan
+    ): List<PcmChunk> {
+        if (pcm.isEmpty() || bytesPerSecond <= 0L) return emptyList()
+        val chunkEndUs = originalPtsUs + pcm.size * 1_000_000L / bytesPerSecond
+        val result = ArrayList<PcmChunk>()
+        for (range in plan.keepRanges) {
+            val rangeStartUs = range.startMs * 1000L
+            val rangeEndUs = range.endMs * 1000L
+            val startUs = maxOf(originalPtsUs, rangeStartUs)
+            val endUs = minOf(chunkEndUs, rangeEndUs)
+            if (endUs <= startUs) continue
+
+            var byteStart = ((startUs - originalPtsUs) * bytesPerSecond / 1_000_000L)
+                .toInt()
+                .coerceIn(0, pcm.size)
+            byteStart -= byteStart % bytesPerFrame
+            var byteEnd = ((endUs - originalPtsUs) * bytesPerSecond / 1_000_000L)
+                .toInt()
+                .coerceIn(byteStart, pcm.size)
+            byteEnd -= byteEnd % bytesPerFrame
+            if (byteEnd <= byteStart) continue
+
+            val subOriginalUs = originalPtsUs + byteStart * 1_000_000L / bytesPerSecond
+            val newPtsUs = (plan.toTrimmed(subOriginalUs / 1000L) * 1000L)
+                .coerceAtLeast(0L)
+
+            var offset = byteStart
+            while (offset < byteEnd) {
+                val end = minOf(byteEnd, offset + MAX_PCM_CHUNK_BYTES)
+                val alignedEnd = end - (end - byteStart) % bytesPerFrame
+                if (alignedEnd <= offset) break
+                val chunkPts = newPtsUs +
+                    (offset - byteStart) * 1_000_000L / bytesPerSecond
+                result += PcmChunk(pcm.copyOfRange(offset, alignedEnd), chunkPts)
+                offset = alignedEnd
+            }
+        }
+        return result
     }
 
     private fun applyFade(pcm: ByteArray, ptsUs: Long, totalUs: Long) {

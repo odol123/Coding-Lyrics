@@ -27,12 +27,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -254,10 +256,10 @@ private fun SyncCard(state: UiState, vm: AppViewModel) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text("Tap to sync", style = MaterialTheme.typography.titleMedium)
+            Text("Sync lyrics", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Play the song and tap the big button at the start of each line.",
+                "Use Auto Sync to analyse the song on-device, or play it and tap the button for manual sync.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -299,13 +301,130 @@ private fun SyncCard(state: UiState, vm: AppViewModel) {
                 )
             }
 
+            Spacer(Modifier.height(16.dp))
+            Text("Automatic sync & trim", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(4.dp))
+            Text(
+                "Finds vocal phrases and onsets, then trims dead air from the export. No network is used.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+                onClick = vm::autoSync,
+                enabled = state.canAutoSync,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Text(
+                    when {
+                        !state.project.hasMedia -> "Pick a file first"
+                        state.isAnalyzing -> "Analysing…"
+                        else -> "Auto Sync from Audio"
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (state.isAnalyzing) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    state.analysisStatus ?: "Analysing audio…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            state.analysisSummary?.let { summary ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            TrimToggle(
+                title = "Trim intro / outro",
+                subtitle = "Start the export at the first lyric and cut dead air",
+                checked = state.trimIntroOutro,
+                enabled = state.project.hasMedia,
+                onCheckedChange = vm::setTrimIntroOutro
+            )
+            TrimToggle(
+                title = "Remove long pauses",
+                subtitle = "Cut silent gaps longer than 1.5 seconds",
+                checked = state.removeLongGaps,
+                enabled = state.project.hasMedia,
+                onCheckedChange = vm::setRemoveLongGaps
+            )
+
+            state.trimSummary?.let { summary ->
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Text(
+                "Fine offset: ${state.syncOffsetMs} ms",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Slider(
+                value = state.syncOffsetMs.toFloat(),
+                onValueChange = { vm.setSyncOffset(it.toLong()) },
+                valueRange = -3000f..3000f,
+                enabled = state.project.hasMedia && state.syncedCount > 0
+            )
+
             Row {
-                TextButton(onClick = vm::autoSync) { Text("Auto-distribute") }
-                TextButton(onClick = vm::undoLastSync) { Text("Undo") }
-                TextButton(onClick = vm::resetSync) { Text("Reset") }
+                TextButton(
+                    onClick = vm::undoLastSync,
+                    enabled = state.syncedCount > 0
+                ) { Text("Undo") }
+                TextButton(
+                    onClick = vm::resetSync,
+                    enabled = state.syncedCount > 0
+                ) { Text("Reset") }
             }
         }
+    }
+}
+
+@Composable
+private fun TrimToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled
+        )
     }
 }
 
