@@ -43,7 +43,10 @@ class GlyphAtlas private constructor(
         private const val TEXT_SIZE = 64f
         const val BLOCK_CHAR = '\u2588'
 
-        fun build(characters: Collection<Char>): GlyphAtlas {
+        fun build(
+            characters: Collection<Char>,
+            customTypeface: Typeface? = null
+        ): GlyphAtlas {
             val unique = LinkedHashSet<Char>()
             unique += BLOCK_CHAR
             unique += ' '
@@ -65,7 +68,8 @@ class GlyphAtlas private constructor(
 
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                typeface = customTypeface
+                    ?: Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textAlign = Paint.Align.LEFT
             }
             val bounds = Rect()

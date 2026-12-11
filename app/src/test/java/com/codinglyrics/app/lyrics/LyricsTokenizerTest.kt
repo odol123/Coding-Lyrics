@@ -15,7 +15,7 @@ class LyricsTokenizerTest {
     }
 
     @Test
-    fun codeUsesAsyncFunctionAndSingCalls() {
+    fun codeUsesPoeticWrappers() {
         val code = LyricsTokenizer.typescript(
             "Midnight Drive",
             listOf(
@@ -25,9 +25,11 @@ class LyricsTokenizerTest {
             listOf(4_200, 9_000)
         )
 
-        assertTrue(code.startsWith("// midnightDrive.ts"))
-        assertTrue(code.contains("async function midnightDrive() {"))
-        assertTrue(code.contains("await sing(\"city lights\", 4200); // 0:04.20"))
+        assertTrue(code.startsWith("async function midnightDrive() {"))
+        assertTrue(code.contains("midnightDrive.rebahkan("))
+        assertTrue(code.contains("semua(\"city lights\"));"))
+        assertTrue(code.contains("return indah("))
+        assertTrue(code.contains("arti(\"we never slow down\"));"))
         assertTrue(code.trimEnd().endsWith("}"))
     }
 

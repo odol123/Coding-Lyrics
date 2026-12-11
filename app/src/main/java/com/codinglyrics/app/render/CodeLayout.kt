@@ -111,35 +111,56 @@ class CodeLayout(
 
 object CodeLayoutBuilder {
 
+    private const val INDENT = "  "
+    private const val CHAR_MS = 90L
+
     fun build(project: SongProject, starts: List<Long>): CodeLayout {
         val code = LyricsTokenizer.buildCode(project.title, project.lyrics, starts)
         val visual = mutableListOf<VisualLine>()
 
-        val firstStart = starts.firstOrNull() ?: 0L
-        val headerWindow = (firstStart * 0.35).toLong().coerceIn(150L, 700L)
         val headerLines = code.dropLast(1).filter { it.lyricIndex < 0 }
         val headerChars = headerLines.sumOf { lineLength(it) }.coerceAtLeast(1)
-        var headerCursor = 0L
+        val headerWindow = (headerChars * CHAR_MS).coerceIn(450L, 1_800L)
+        var cursor = 0L
         headerLines.forEach { tokenLine ->
             val length = lineLength(tokenLine)
             val duration = max(70L, headerWindow * length / headerChars)
-            visual += wrap(tokenLine, headerCursor, duration)
-            headerCursor += duration
+            val wrapped = wrap(tokenLine, cursor, duration)
+            visual += wrapped
+            cursor += wrapped.sumOf { it.durationMs }
         }
+        var lastEnd = cursor
 
-        code.filter { it.lyricIndex >= 0 }.forEach { tokenLine ->
-            val index = tokenLine.lyricIndex
-            val start = starts.getOrElse(index) { 0L }
-            val nextStart = starts.getOrNull(index + 1) ?: (start + 3_000L)
-            val gap = (nextStart - start).coerceAtLeast(300L)
-            val length = lineLength(tokenLine)
-            val desired = (length * 34L).coerceIn(500L, 2_300L)
-            val window = min(desired, (gap * 0.88).toLong()).coerceAtLeast(220L)
-            visual += wrap(tokenLine, start, window)
+        val groups = code.filter { it.lyricIndex >= 0 }.groupBy { it.lyricIndex }
+        groups.forEach { (index, group) ->
+            val audioStart = starts.getOrElse(index) { 0L }
+            val nextStart = starts.getOrNull(index + 1) ?: (audioStart + 3_000L)
+            val gap = (nextStart - audioStart).coerceAtLeast(300L)
+            val totalLength = group.sumOf { lineLength(it) }.coerceAtLeast(1)
+            val desired = (totalLength * CHAR_MS).coerceIn(500L, 2_800L)
+            val window = min(desired, (gap * 0.9f).toLong()).coerceAtLeast(300L)
+            val start = max(audioStart, lastEnd + 60L)
+
+            var groupCursor = start
+            var remaining = window
+            group.forEachIndexed { i, tokenLine ->
+                val length = lineLength(tokenLine)
+                val duration = if (i == group.lastIndex) {
+                    remaining.coerceAtLeast(80L)
+                } else {
+                    max(80L, window * length / totalLength)
+                }
+                val wrapped = wrap(tokenLine, groupCursor, duration)
+                visual += wrapped
+                val actual = wrapped.sumOf { it.durationMs }
+                groupCursor += actual
+                remaining -= actual
+                lastEnd = groupCursor
+            }
         }
 
         val footer = code.last()
-        val footerStart = (visual.maxOfOrNull { it.endMs } ?: 0L) + 260L
+        val footerStart = lastEnd + 260L
         visual += wrap(footer, footerStart, 380L)
 
         val chars = LinkedHashSet<Char>()
@@ -151,14 +172,14 @@ object CodeLayoutBuilder {
     }
 
     private fun lineLength(line: TokenLine): Int =
-        line.indent * 4 + line.tokens.sumOf { it.text.length }
+        line.indent * INDENT.length + line.tokens.sumOf { it.text.length }
 
     private fun wrap(tokenLine: TokenLine, startMs: Long, durationMs: Long): List<VisualLine> {
-        val indent = "    ".repeat(tokenLine.indent)
+        val indent = INDENT.repeat(tokenLine.indent)
         val indentChars = indent.map { StyledChar(it, SyntaxColors.PLAIN) }
         val body = ArrayList<StyledChar>(64)
         tokenLine.tokens.forEach { token ->
-            val color = SyntaxColors.of(token.kind)
+            val color = token.color ?: SyntaxColors.of(token.kind)
             token.text.forEach { body += StyledChar(it, color) }
         }
 
@@ -173,7 +194,11 @@ object CodeLayoutBuilder {
             var offset = 0
             var first = true
             while (offset < all.size) {
-                val prefix = if (first) emptyList() else "    ".map { StyledChar(it, SyntaxColors.PLAIN) }
+                val prefix = if (first) {
+                    emptyList()
+                } else {
+                    INDENT.map { StyledChar(it, SyntaxColors.PLAIN) }
+                }
                 val take = CodeLayout.MAX_COLUMNS - prefix.size
                 val end = min(all.size, offset + take)
                 chunks += prefix + all.subList(offset, end)

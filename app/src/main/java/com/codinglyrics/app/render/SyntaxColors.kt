@@ -16,6 +16,19 @@ object SyntaxColors {
     const val PLAIN = 0xFFD6DEEB.toInt()
     const val IDENTIFIER = 0xFFFFCB6B.toInt()
 
+    // TikTok-style neon palette used by the poetic TypeScript template.
+    const val NEON_KEYWORD = 0xFFFF4FA3.toInt()
+    const val NEON_FUNCTION = 0xFFFF5C7A.toInt()
+    const val NEON_STRING = 0xFFFFD166.toInt()
+    const val NEON_PUNCTUATION = 0xFFE8F0FF.toInt()
+    const val NEON_ORANGE = 0xFFFF9F43.toInt()
+    const val NEON_BLUE = 0xFF4DABF7.toInt()
+    const val NEON_CYAN = 0xFF5CE1E6.toInt()
+    const val NEON_GREEN = 0xFF7BED9F.toInt()
+    const val NEON_YELLOW = 0xFFFFE066.toInt()
+    const val NEON_PINK = 0xFFFF6B9A.toInt()
+    const val NEON_PURPLE = 0xFFB197FC.toInt()
+
     fun of(kind: TokenKind): Int = when (kind) {
         TokenKind.KEYWORD -> KEYWORD
         TokenKind.FUNCTION -> FUNCTION

@@ -29,4 +29,11 @@ enum class TokenKind {
     IDENTIFIER
 }
 
-data class Token(val text: String, val kind: TokenKind)
+/** Visual treatment used by both the preview and the exported video. */
+enum class RenderStyle {
+    TIKTOK_2D,
+    CINEMATIC_3D
+}
+
+/** [color] overrides the palette color when a token needs its own neon hue. */
+data class Token(val text: String, val kind: TokenKind, val color: Int? = null)

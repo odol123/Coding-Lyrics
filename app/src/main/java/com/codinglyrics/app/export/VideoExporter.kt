@@ -14,7 +14,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.codinglyrics.app.audio.TrimPlan
+import com.codinglyrics.app.model.RenderStyle
 import com.codinglyrics.app.model.SongProject
+import com.codinglyrics.app.render.AppFont
 import com.codinglyrics.app.render.CodeLayout
 import com.codinglyrics.app.render.CodeRenderer
 import kotlinx.coroutines.currentCoroutineContext
@@ -48,6 +50,7 @@ class VideoExporter(private val context: Context) {
         project: SongProject,
         layout: CodeLayout,
         trimPlan: TrimPlan? = null,
+        renderStyle: RenderStyle = RenderStyle.TIKTOK_2D,
         onProgress: (Float) -> Unit
     ): Result {
         val originalDurationMs = computeDuration(layout)
@@ -104,7 +107,8 @@ class VideoExporter(private val context: Context) {
             eglEnv.init()
             eglEnv.createWindowSurface(inputSurface)
 
-            val renderer = CodeRenderer()
+            val renderer = CodeRenderer(AppFont.load(context))
+            renderer.setFlatMode(renderStyle == RenderStyle.TIKTOK_2D)
             renderer.fixedDelta = 1f / FRAME_RATE
             renderer.setLayout(layout)
             renderer.onSurfaceCreated()

@@ -1,35 +1,43 @@
 package com.codinglyrics.app.render
 
+import android.graphics.Typeface
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.tan
 
 /**
- * Draws the generated TypeScript as glowing 3D text on a pure black plane.
+ * Draws the generated TypeScript as glowing text on a pure black plane.
  *
  * Pipeline per frame:
  *   1. Render sharp syntax-colored glyphs (plus white hot characters and the
- *      cursor) into an off-screen texture with a yaw/pitch perspective camera.
+ *      cursor) into an off-screen texture with either a flat orthographic
+ *      camera or a yaw/pitch perspective camera.
  *   2. Separable Gaussian blur of that texture at half resolution.
  *   3. Add the bloom back on top of the sharp text.
  *
- * The camera is a critically damped spring that follows the typing cursor and
- * eases out to frame the whole file when the song ends.
+ * In the default flat mode the camera is a critically damped spring that
+ * scrolls vertically with the cursor. The cinematic mode adds the perspective
+ * tilt and eases out to frame the whole file when the song ends.
  */
-class CodeRenderer {
+class CodeRenderer(private val typeface: Typeface? = null) {
 
     @Volatile
     private var layout: CodeLayout? = null
 
     @Volatile
     private var timeMs: Long = 0L
+
+    @Volatile
+    var flatMode: Boolean = true
+        private set
 
     @Volatile
     var fixedDelta: Float? = null
@@ -86,9 +94,16 @@ class CodeRenderer {
         if (newLayout === layout) return
         layout = newLayout
         pendingAtlas?.bitmap?.recycle()
-        pendingAtlas = newLayout?.let { GlyphAtlas.build(it.uniqueChars) }
+        pendingAtlas = newLayout?.let { GlyphAtlas.build(it.uniqueChars, typeface) }
         lastCounts = null
         lastLayout = null
+        cameraInitialized = false
+    }
+
+    @Synchronized
+    fun setFlatMode(enabled: Boolean) {
+        if (flatMode == enabled) return
+        flatMode = enabled
         cameraInitialized = false
     }
 
@@ -146,7 +161,7 @@ class CodeRenderer {
             atlas = null
             layout?.let { current ->
                 pendingAtlas?.bitmap?.recycle()
-                pendingAtlas = GlyphAtlas.build(current.uniqueChars)
+                pendingAtlas = GlyphAtlas.build(current.uniqueChars, typeface)
             }
         }
     }
@@ -220,7 +235,7 @@ class CodeRenderer {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sharpTexture)
         GLES30.glUniform1i(blurTexLoc, 0)
-        GLES30.glUniform2f(blurDirLoc, 1.6f / (width / 2f), 0f)
+        GLES30.glUniform2f(blurDirLoc, 2.2f / (width / 2f), 0f)
         drawFullscreen()
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
@@ -230,7 +245,7 @@ class CodeRenderer {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTextureA)
         GLES30.glUniform1i(blurTexLoc, 0)
-        GLES30.glUniform2f(blurDirLoc, 0f, 1.6f / (height / 2f))
+        GLES30.glUniform2f(blurDirLoc, 0f, 2.2f / (height / 2f))
         drawFullscreen()
 
         // 3. Composite sharp + bloom over pure black.
@@ -245,7 +260,7 @@ class CodeRenderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTextureB)
         GLES30.glUniform1i(compositeSharpLoc, 0)
         GLES30.glUniform1i(compositeBloomLoc, 1)
-        GLES30.glUniform1f(compositeStrengthLoc, 1.15f)
+        GLES30.glUniform1f(compositeStrengthLoc, 1.55f)
         drawFullscreen()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glUseProgram(0)
@@ -253,10 +268,18 @@ class CodeRenderer {
 
     private fun buildStaticVertices(layout: CodeLayout, counts: IntArray) {
         staticVertices.reset()
+        val activeLine = layout.cursorAt(timeMs).lineIndex
         for (lineIndex in layout.lines.indices) {
             val line = layout.lines[lineIndex]
             val typed = counts[lineIndex]
             if (typed <= 0) continue
+            val distance = abs(lineIndex - activeLine)
+            val lineAlpha = when {
+                distance <= 2 -> 1f
+                distance <= 5 -> 0.8f
+                distance <= 9 -> 0.6f
+                else -> 0.4f
+            }
             val y = -(lineIndex + 0.5f) * CodeLayout.LINE_HEIGHT
             for (col in 0 until typed) {
                 val styled = line.chars[col]
@@ -266,7 +289,7 @@ class CodeRenderer {
                     x = col * CodeLayout.CHAR_WIDTH,
                     y = y,
                     color = styled.color,
-                    alpha = 1f,
+                    alpha = lineAlpha,
                     scale = 1f
                 )
             }
@@ -300,6 +323,37 @@ class CodeRenderer {
     private fun updateCamera(dt: Float) {
         val layout = layout ?: return
         val cursor = layout.cursorAt(timeMs)
+
+        if (flatMode) {
+            val viewWidth = max(layout.codeWidth * 1.6f, 18f)
+            val viewHeight = viewWidth / aspect
+            val targetX = layout.codeWidth / 2f
+            val targetY = cursor.y - 0.05f * viewHeight
+            if (!cameraInitialized) {
+                cameraX.snap(targetX)
+                cameraY.snap(targetY)
+                cameraZoom.snap(1f)
+                cameraInitialized = true
+            } else {
+                cameraX.update(targetX, dt)
+                cameraY.update(targetY, dt)
+                cameraZoom.snap(1f)
+            }
+            Matrix.orthoM(
+                projection, 0,
+                cameraX.value - viewWidth / 2f,
+                cameraX.value + viewWidth / 2f,
+                cameraY.value - viewHeight / 2f,
+                cameraY.value + viewHeight / 2f,
+                -1f, 1f
+            )
+            Matrix.setIdentityM(viewMatrix, 0)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.multiplyMM(viewModel, 0, viewMatrix, 0, modelMatrix, 0)
+            Matrix.multiplyMM(mvp, 0, projection, 0, viewModel, 0)
+            return
+        }
+
         val endStart = layout.endMs + 700L
         val progress = if (timeMs <= endStart) {
             0f

@@ -51,6 +51,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.codinglyrics.app.lyrics.LyricsTokenizer
 import com.codinglyrics.app.lyrics.TimingResolver
+import com.codinglyrics.app.model.RenderStyle
+import com.codinglyrics.app.render.AppFont
 import com.codinglyrics.app.render.CodeLayoutBuilder
 import com.codinglyrics.app.render.CodeRenderer
 import javax.microedition.khronos.egl.EGL10
@@ -64,7 +66,8 @@ import kotlin.math.max
 fun PreviewScreen(state: UiState, vm: AppViewModel) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val renderer = remember { CodeRenderer() }
+    val typeface = remember { AppFont.load(context) }
+    val renderer = remember { CodeRenderer(typeface) }
 
     BackHandler { vm.closePreview() }
 
@@ -133,6 +136,10 @@ fun PreviewScreen(state: UiState, vm: AppViewModel) {
         renderer.setTime(state.positionMs)
     }
 
+    LaunchedEffect(state.renderStyle) {
+        renderer.setFlatMode(state.renderStyle == RenderStyle.TIKTOK_2D)
+    }
+
     LaunchedEffect(state.error) {
         val message = state.error
         if (message != null) {
@@ -169,7 +176,7 @@ fun PreviewScreen(state: UiState, vm: AppViewModel) {
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("3D Preview", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Preview", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = vm::closePreview) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

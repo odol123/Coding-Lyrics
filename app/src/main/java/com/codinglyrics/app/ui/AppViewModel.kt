@@ -17,6 +17,7 @@ import com.codinglyrics.app.lyrics.AutoSync
 import com.codinglyrics.app.lyrics.LyricsTokenizer
 import com.codinglyrics.app.lyrics.TimingResolver
 import com.codinglyrics.app.model.LyricLine
+import com.codinglyrics.app.model.RenderStyle
 import com.codinglyrics.app.model.SongProject
 import com.codinglyrics.app.render.CodeLayout
 import com.codinglyrics.app.render.CodeLayoutBuilder
@@ -54,6 +55,7 @@ data class UiState(
     val removeLongGaps: Boolean = false,
     val trimPlan: TrimPlan? = null,
     val syncOffsetMs: Long = 0L,
+    val renderStyle: RenderStyle = RenderStyle.TIKTOK_2D,
     val error: String? = null
 ) {
     val durationMs: Long get() = project.audioDurationMs
@@ -347,6 +349,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         rebuildTrimPlan()
     }
 
+    fun setRenderStyle(style: RenderStyle) {
+        _state.update { it.copy(renderStyle = style) }
+    }
+
     fun setSyncOffset(ms: Long) {
         val current = _state.value
         val delta = ms - current.syncOffsetMs
@@ -415,7 +421,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     VideoExporter(getApplication()).export(
                         project,
                         layout,
-                        current.trimPlan
+                        current.trimPlan,
+                        current.renderStyle
                     ) { progress ->
                         _state.update { it.copy(exportProgress = progress) }
                     }

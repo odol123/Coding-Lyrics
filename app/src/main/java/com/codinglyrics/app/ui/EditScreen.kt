@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codinglyrics.app.lyrics.LyricsTokenizer
+import com.codinglyrics.app.model.RenderStyle
 import com.codinglyrics.app.render.SyntaxColors
 import kotlin.math.max
 
@@ -112,7 +114,7 @@ fun EditScreen(state: UiState, vm: AppViewModel) {
         ) {
             item {
                 Text(
-                    "Turn a song into a 3D TypeScript music video. Everything renders on-device and exports to MP4.",
+                    "Turn a song into a neon TypeScript music video. Everything renders on-device and exports to MP4.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -218,6 +220,10 @@ fun EditScreen(state: UiState, vm: AppViewModel) {
             }
 
             item {
+                StyleCard(state, vm)
+            }
+
+            item {
                 Column(Modifier.fillMaxWidth()) {
                     Button(
                         onClick = vm::openPreview,
@@ -226,7 +232,7 @@ fun EditScreen(state: UiState, vm: AppViewModel) {
                             .fillMaxWidth()
                             .height(54.dp)
                     ) {
-                        Text("Open 3D Preview", fontWeight = FontWeight.SemiBold)
+                        Text("Open Preview", fontWeight = FontWeight.SemiBold)
                     }
                     if (!state.canPreview) {
                         Spacer(Modifier.height(8.dp))
@@ -399,6 +405,38 @@ private fun SyncCard(state: UiState, vm: AppViewModel) {
 }
 
 @Composable
+private fun StyleCard(state: UiState, vm: AppViewModel) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Visual style", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "TikTok Neon 2D is the flat, scrolling neon code look. " +
+                    "3D Cinematic tilts the code in perspective.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.renderStyle == RenderStyle.TIKTOK_2D,
+                    onClick = { vm.setRenderStyle(RenderStyle.TIKTOK_2D) },
+                    label = { Text("TikTok Neon 2D") }
+                )
+                FilterChip(
+                    selected = state.renderStyle == RenderStyle.CINEMATIC_3D,
+                    onClick = { vm.setRenderStyle(RenderStyle.CINEMATIC_3D) },
+                    label = { Text("3D Cinematic") }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TrimToggle(
     title: String,
     subtitle: String,
@@ -494,9 +532,9 @@ private fun CodeCard(state: UiState) {
         buildAnnotatedString {
             code.forEachIndexed { lineIndex, line ->
                 if (lineIndex > 0) append("\n")
-                repeat(line.indent) { append("    ") }
+                repeat(line.indent) { append("  ") }
                 line.tokens.forEach { token ->
-                    withStyle(SpanStyle(color = Color(SyntaxColors.of(token.kind)))) {
+                    withStyle(SpanStyle(color = Color(token.color ?: SyntaxColors.of(token.kind)))) {
                         append(token.text)
                     }
                 }

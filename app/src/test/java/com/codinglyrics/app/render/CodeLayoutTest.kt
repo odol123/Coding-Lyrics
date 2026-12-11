@@ -46,6 +46,27 @@ class CodeLayoutTest {
     }
 
     @Test
+    fun typesOuterAndInnerLinesSequentially() {
+        val layout = CodeLayoutBuilder.build(
+            SongProject(
+                title = "Dewi",
+                lyrics = listOf(LyricLine("letihmu"), LyricLine("kecilmu"))
+            ),
+            listOf(1_000L, 5_000L)
+        )
+
+        assertEquals(6, layout.lines.size)
+        assertEquals(-1, layout.lines.first().lyricIndex)
+        assertEquals(0, layout.lines[1].lyricIndex)
+        assertEquals(0, layout.lines[2].lyricIndex)
+        assertEquals(1, layout.lines[3].lyricIndex)
+        assertEquals(1, layout.lines[4].lyricIndex)
+        assertEquals(-1, layout.lines.last().lyricIndex)
+        assertTrue(layout.lines[2].startMs >= layout.lines[1].endMs)
+        assertTrue(layout.lines[4].startMs >= layout.lines[3].endMs)
+    }
+
+    @Test
     fun recentGlyphsGlowOnlyNearTypedCharacters() {
         val layout = CodeLayoutBuilder.build(
             project(LyricLine("glowing characters", 1_000)),
