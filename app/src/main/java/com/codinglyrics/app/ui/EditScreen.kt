@@ -532,6 +532,7 @@ private fun CodeCard(state: UiState) {
         buildAnnotatedString {
             code.forEachIndexed { lineIndex, line ->
                 if (lineIndex > 0) append("\n")
+                if (line.stanzaBreakBefore) append("\n")
                 repeat(line.indent) { append("  ") }
                 line.tokens.forEach { token ->
                     withStyle(SpanStyle(color = Color(token.color ?: SyntaxColors.of(token.kind)))) {

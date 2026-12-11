@@ -9,7 +9,8 @@ import java.util.Locale
 data class TokenLine(
     val tokens: List<Token>,
     val indent: Int,
-    val lyricIndex: Int
+    val lyricIndex: Int,
+    val stanzaBreakBefore: Boolean = false
 )
 
 /**
@@ -73,8 +74,14 @@ object LyricsTokenizer {
                 .replace("\"", "\\\"")
                 .replace("\n", " ")
             val pattern = if (index == lyrics.lastIndex) 7 else index % 7
+            val stanza = index > 0 && (pattern == 4 || pattern == 6 || pattern == 7)
             val (outer, inner) = wrapper(name, safeText, pattern)
-            lines += TokenLine(outer, indent = 1, lyricIndex = index)
+            lines += TokenLine(
+                outer,
+                indent = 1,
+                lyricIndex = index,
+                stanzaBreakBefore = stanza
+            )
             lines += TokenLine(inner, indent = 2, lyricIndex = index)
         }
 
@@ -158,7 +165,8 @@ object LyricsTokenizer {
 
     fun typescript(title: String, lyrics: List<LyricLine>, starts: List<Long>): String =
         buildCode(title, lyrics, starts).joinToString("\n") { line ->
-            "  ".repeat(line.indent) + line.tokens.joinToString("") { it.text }
+            val gap = if (line.stanzaBreakBefore) "\n" else ""
+            gap + "  ".repeat(line.indent) + line.tokens.joinToString("") { it.text }
         }
 
     fun formatTime(ms: Long): String {

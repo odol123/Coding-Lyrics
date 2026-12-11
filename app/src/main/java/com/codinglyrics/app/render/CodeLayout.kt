@@ -58,9 +58,12 @@ class CodeLayout(
 
     fun cursorAt(timeMs: Long): CursorPosition {
         if (lines.isEmpty()) return CursorPosition(0f, 0f, 0, 0)
-        var active = 0
+        var active = -1
         for (i in lines.indices) {
-            if (lines[i].startMs <= timeMs) active = i
+            if (lines[i].startMs <= timeMs && lines[i].chars.isNotEmpty()) active = i
+        }
+        if (active < 0) {
+            active = lines.indexOfFirst { it.chars.isNotEmpty() }.coerceAtLeast(0)
         }
         val line = lines[active]
         val col = typedCountAt(active, timeMs).coerceIn(0, line.chars.size)
@@ -140,6 +143,9 @@ object CodeLayoutBuilder {
             val desired = (totalLength * CHAR_MS).coerceIn(500L, 2_800L)
             val window = min(desired, (gap * 0.9f).toLong()).coerceAtLeast(300L)
             val start = max(audioStart, lastEnd + 60L)
+            if (group.first().stanzaBreakBefore) {
+                visual += VisualLine(emptyList(), start, 0L, -2)
+            }
 
             var groupCursor = start
             var remaining = window

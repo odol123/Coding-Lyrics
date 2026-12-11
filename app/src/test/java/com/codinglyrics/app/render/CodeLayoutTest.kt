@@ -55,15 +55,17 @@ class CodeLayoutTest {
             listOf(1_000L, 5_000L)
         )
 
-        assertEquals(6, layout.lines.size)
+        assertEquals(7, layout.lines.size)
         assertEquals(-1, layout.lines.first().lyricIndex)
         assertEquals(0, layout.lines[1].lyricIndex)
         assertEquals(0, layout.lines[2].lyricIndex)
-        assertEquals(1, layout.lines[3].lyricIndex)
+        assertEquals(-2, layout.lines[3].lyricIndex)
+        assertTrue(layout.lines[3].chars.isEmpty())
         assertEquals(1, layout.lines[4].lyricIndex)
+        assertEquals(1, layout.lines[5].lyricIndex)
         assertEquals(-1, layout.lines.last().lyricIndex)
         assertTrue(layout.lines[2].startMs >= layout.lines[1].endMs)
-        assertTrue(layout.lines[4].startMs >= layout.lines[3].endMs)
+        assertTrue(layout.lines[5].startMs >= layout.lines[4].endMs)
     }
 
     @Test
