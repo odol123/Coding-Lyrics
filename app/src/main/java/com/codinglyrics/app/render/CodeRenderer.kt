@@ -325,10 +325,13 @@ class CodeRenderer(private val typeface: Typeface? = null) {
         val cursor = layout.cursorAt(timeMs)
 
         if (flatMode) {
-            val viewWidth = max(layout.codeWidth * 1.6f, 18f)
+            val viewWidth = max(layout.codeWidth * 1.55f, 16f)
             val viewHeight = viewWidth / aspect
             val targetX = layout.codeWidth / 2f
-            val targetY = cursor.y - 0.05f * viewHeight
+            val lastLine = (layout.lines.size - 1).coerceAtLeast(1)
+            val progress = (cursor.lineIndex.toFloat() / lastLine).coerceIn(0f, 1f)
+            val targetFraction = 0.33f + 0.27f * progress
+            val targetY = cursor.y - (0.5f - targetFraction) * viewHeight
             if (!cameraInitialized) {
                 cameraX.snap(targetX)
                 cameraY.snap(targetY)

@@ -106,7 +106,7 @@ class CodeLayout(
 
     companion object {
         // Matches GlyphAtlas.CELL_W / CELL_H so glyphs keep their aspect ratio.
-        const val CHAR_WIDTH = 48f / 88f
+        const val CHAR_WIDTH = 44f / 100f
         const val LINE_HEIGHT = 1f
         const val MAX_COLUMNS = 34
     }

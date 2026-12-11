@@ -35,12 +35,12 @@ class GlyphAtlas private constructor(
     fun has(ch: Char): Boolean = indices.containsKey(ch)
 
     companion object {
-        const val CELL_W = 48
-        const val CELL_H = 88
+        const val CELL_W = 44
+        const val CELL_H = 100
         private const val ATLAS_WIDTH = 1024
         private const val COLUMNS = ATLAS_WIDTH / CELL_W
         private const val MAX_ROWS = 32
-        private const val TEXT_SIZE = 64f
+        private const val TEXT_SIZE = 72f
         const val BLOCK_CHAR = '\u2588'
 
         fun build(
